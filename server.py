@@ -404,7 +404,7 @@ def api_play(q, p, body):
     except Exception:
         pass
     r = linesmod.resolve_with_failover(token, up, official_only=True,
-                                       max_tries=4, probe_timeout=2.5)
+                                       max_tries=4, probe_timeout=2.5, fast=True)
     if not r.get("ok"):
         return {"ok": False, "nativeExhausted": True, "tried": r.get("tried", []), "lines": r.get("lines", [])}
     line = r["line"]
