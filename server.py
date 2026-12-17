@@ -24,6 +24,7 @@ try:
     import codec as codecmod
     import relay as relaymod
     import lines as linesmod
+    import danmaku
 except Exception as e:
     print("[kanju] module import error:", e, flush=True)
     raise
@@ -499,7 +500,19 @@ def api_cast_pair(q, p, body):
     return {"ok": False, "message": "投屏配对需浏览器原生 Remote Playback / AirPlay"}
 
 def api_danmaku(q, p, body):
-    return {"ok": True, "items": []}
+    token = (q.get("episode", [""])[0] or q.get("token", [""])[0])
+    try:
+        frm = int(float(q.get("from", ["0"])[0] or 0))
+    except Exception:
+        frm = 0
+    try:
+        to = int(float(q.get("to", [str(frm + 300000)])[0] or (frm + 300000)))
+    except Exception:
+        to = frm + 300000
+    try:
+        return danmaku.read_episode(token, frm, to, up_call)
+    except Exception as e:
+        return {"ok": False, "code": "danmaku_error", "message": str(e)}
 
 ROUTES = {
     ("GET", "/api/health"): api_health,
