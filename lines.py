@@ -535,7 +535,8 @@ def _all_lines_view(all_lines, prefer_provider=None):
 
 def resolve_with_failover(token: str, upstream_client, *, prefer_provider: str | None = None,
                           max_tries: int = 6, allow_retry: bool = True,
-                          official_only: bool = False, probe_timeout: float = 5.0) -> dict:
+                          official_only: bool = False, probe_timeout: float = 5.0,
+                          fast: bool = False) -> dict:
     """核心容灾解析入口。返回 {ok, line:{url, probe...}, tried, allLines, ...}。
 
     prefer_provider 指定时锁定该线路（不换线）；否则逐条换票→探测→三线判定。
@@ -642,8 +643,14 @@ def resolve_with_failover(token: str, upstream_client, *, prefer_provider: str |
                 return (l, resolved, None,
                         {"provider": l["provider"], "ok": False, "playable": True, "codecs": None,
                          "latency": int((time.time() - t0) * 1000), "error": "无直链"})
+            # 快速模式：换票成功立即返回，不做线路探测（探测慢会拖死前端）。
+            # playable=None 表示未确认，前端照常起播；用户不满意可手动换线。
+            if fast:
+                rec = {"provider": l["provider"], "ok": True, "playable": None, "codecs": None,
+                       "latency": int((time.time() - t0) * 1000), "error": None,
+                       "cached": False, "confirmed": False}
+                return (l, resolved, None, rec)
             p = probe_soft(resolved["url"], timeout=probe_timeout)
-            # 快速路径：不重试（重试会让单条线路耗时翻倍，前端等不起）
             rec = {"provider": l["provider"], "ok": p.get("ok"),
                    "playable": True if p.get("playable") is True else (False if p.get("playable") is False else None),
                    "codecs": p.get("codecs") or None,
@@ -677,6 +684,14 @@ def resolve_with_failover(token: str, upstream_client, *, prefer_provider: str |
             # 次优：换票成功拿到 URL（未确认可播）→ 也立即返回，先起播再说
             if early_out is None and rec.get("ok") and resolved and resolved.get("url") \
                     and rec.get("playable") is not False and is_official_line(l):
+                early_out = {"ok": True, "early": True, "unconfirmed": True, "degraded": True,
+                             "line": dict(resolved, probe=p if p else {"ok": True, "playable": None}),
+                             "tried": [rec], "allLines": all_view, "deferredCount": len(deferred)}
+                for f in futs:
+                    f.cancel()
+                break
+            # fast 模式：任意线路换票成功即返回（不限于官方源）
+            if fast and early_out is None and rec.get("ok") and resolved and resolved.get("url"):
                 early_out = {"ok": True, "early": True, "unconfirmed": True, "degraded": True,
                              "line": dict(resolved, probe=p if p else {"ok": True, "playable": None}),
                              "tried": [rec], "allLines": all_view, "deferredCount": len(deferred)}
