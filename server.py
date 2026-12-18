@@ -620,6 +620,11 @@ class Handler(BaseHTTPRequestHandler):
             try: self.send_json({"ok": False, "code": "server_error", "message": str(e)}, 500)
             except Exception: pass
 
+import gzip as _gzip
+
+# 可 gzip 的文本类型
+_GZIP_EXT = {".js", ".css", ".html", ".json", ".svg", ".txt", ".mjs", ".map"}
+
 def serve_static(handler, path):
     rel = "index.html" if path in ("/", "") else path.lstrip("/")
     full = os.path.abspath(os.path.join(PUBLIC, rel))
@@ -630,7 +635,23 @@ def serve_static(handler, path):
         data = open(full, "rb").read()
     except Exception:
         handler.send_bytes(b"error", "text/plain", 500); return
-    handler.send_bytes(data, MIME.get(ext, "application/octet-stream"))
+    ctype = MIME.get(ext, "application/octet-stream")
+    extra = {}
+    # 静态资源缓存头（配合 CF 边缘缓存）
+    if ext in _GZIP_EXT:
+        extra["Cache-Control"] = "public, max-age=604800"
+    elif ext in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".woff2", ".ttf"):
+        extra["Cache-Control"] = "public, max-age=604800"
+    # gzip 压缩文本资源（体积降 3-4 倍，源站带宽紧张时关键）
+    accept_enc = (handler.headers.get("Accept-Encoding") or "").lower()
+    if "gzip" in accept_enc and ext in _GZIP_EXT and len(data) > 1024:
+        try:
+            data = _gzip.compress(data, 6)
+            extra["Content-Encoding"] = "gzip"
+            extra["Vary"] = "Accept-Encoding"
+        except Exception:
+            pass
+    handler.send_bytes(data, ctype, extra=extra)
 
 def handle_img(handler, token, q):
     try:
